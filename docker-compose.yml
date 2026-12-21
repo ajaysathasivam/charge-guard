@@ -1,0 +1,12 @@
+services:
+  android-builder:
+    build: .
+    image: charge-guard-builder:latest
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - gradle-cache:/root/.gradle
+    command: ["gradle", "assembleDebug"]
+
+volumes:
+  gradle-cache:
