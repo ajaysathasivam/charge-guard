@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Even-odd shield with lightning bolt cutout for Android 13+ Material You themed icons -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M54,24L31,33v18c0,15.5 9.8,29.9 23,34.5 13.2,-4.6 23,-19 23,-34.5V33L54,24z M57,36L55,52h10L51,72l2,-16H43L57,36z" />
+</vector>

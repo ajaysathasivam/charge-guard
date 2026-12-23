@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Shield -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,24L31,33v18c0,15.5 9.8,29.9 23,34.5 13.2,-4.6 23,-19 23,-34.5V33L54,24z" />
+    <!-- Lightning bolt inside shield -->
+    <path
+        android:fillColor="#0F766E"
+        android:pathData="M57,36L43,56h10l-2,16 14,-20H55L57,36z" />
+</vector>
