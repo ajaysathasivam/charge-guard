@@ -73,6 +73,10 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
             }
 
             if (Prefs.isBypassOnce(this@ChargeGuardService)) {
+                if (alarmTriggered) {
+                    stopAlert()
+                    alarmTriggered = false
+                }
                 updateNotification("Bypassed for this charge ($percent%)")
                 return
             }
@@ -100,6 +104,9 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP_ALERT -> {
+                if (!testMode) {
+                    Prefs.setBypassOnce(this, true)
+                }
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -183,12 +190,10 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
     private fun startAlarmSound() {
         if (mediaPlayer != null) return
         val savedUri = Prefs.getAlarmSoundUri(this)
-        val alarmUri = if (savedUri.isNotBlank()) {
-            Uri.parse(savedUri)
-        } else {
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        }
+        val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val alarmUri = if (savedUri.isNotBlank()) Uri.parse(savedUri) else fallbackUri
+        if (alarmUri == null) return
 
         val volumePercent = if (Prefs.isInQuietHours(this)) {
             Prefs.getQuietVolume(this)
@@ -196,34 +201,53 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
             Prefs.getAlarmVolume(this)
         }
         val volume = volumePercent / 100f
-        mediaPlayer = MediaPlayer().apply {
-            setAudioAttributes(
+        val player = MediaPlayer()
+        try {
+            player.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
             try {
-                setDataSource(this@ChargeGuardService, alarmUri)
+                player.setDataSource(this@ChargeGuardService, alarmUri)
             } catch (_: Exception) {
-                val fallback = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                setDataSource(this@ChargeGuardService, fallback)
+                if (fallbackUri == null || fallbackUri == alarmUri) throw Exception("No playable alarm URI")
+                player.reset()
+                player.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                player.setDataSource(this@ChargeGuardService, fallbackUri)
             }
-            isLooping = true
-            setVolume(volume, volume)
-            prepare()
-            start()
+            player.isLooping = true
+            player.setVolume(volume, volume)
+            player.prepare()
+            player.start()
+            mediaPlayer = player
+        } catch (_: Exception) {
+            player.release()
+            mediaPlayer = null
         }
     }
 
     private fun speakGuidance() {
         if (!ttsReady) return
         val message = Prefs.getVoiceMessage(this)
+        val volumePercent = if (Prefs.isInQuietHours(this)) {
+            Prefs.getQuietVolume(this)
+        } else {
+            Prefs.getAlarmVolume(this)
+        }
+        val params = android.os.Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volumePercent / 100f)
+        }
         tts?.speak(
             message,
             TextToSpeech.QUEUE_FLUSH,
-            null,
+            params,
             "charge_guard_guidance"
         )
         spokenCount++

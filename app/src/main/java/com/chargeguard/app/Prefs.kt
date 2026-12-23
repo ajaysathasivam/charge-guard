@@ -175,24 +175,30 @@ object Prefs {
     fun importFromJson(context: Context, json: String): Boolean {
         return try {
             val obj = JSONObject(json)
-            if (obj.has(KEY_ENABLED)) setEnabled(context, obj.getBoolean(KEY_ENABLED))
-            if (obj.has(KEY_TARGET_PERCENT)) setTargetPercent(context, obj.getInt(KEY_TARGET_PERCENT))
-            if (obj.has(KEY_SMS_PHONE)) setSmsPhone(context, obj.getString(KEY_SMS_PHONE))
-            if (obj.has(KEY_SMS_DELAY_MIN)) setSmsDelayMinutes(context, obj.getInt(KEY_SMS_DELAY_MIN))
-            if (obj.has(KEY_VOICE_MESSAGE)) setVoiceMessage(context, obj.getString(KEY_VOICE_MESSAGE))
-            if (obj.has(KEY_ALARM_VOLUME)) setAlarmVolume(context, obj.getInt(KEY_ALARM_VOLUME))
-            if (obj.has(KEY_REPEAT_INTERVAL_SEC)) setRepeatIntervalSeconds(context, obj.getInt(KEY_REPEAT_INTERVAL_SEC))
-            if (obj.has(KEY_MOTION_THRESHOLD)) setMotionThreshold(context, obj.getDouble(KEY_MOTION_THRESHOLD).toFloat())
-            if (obj.has(KEY_MAX_VOICE_REPEATS)) setMaxVoiceRepeats(context, obj.getInt(KEY_MAX_VOICE_REPEATS))
-            if (obj.has(KEY_ALARM_SOUND_URI)) setAlarmSoundUri(context, obj.getString(KEY_ALARM_SOUND_URI))
-            if (obj.has(KEY_QUIET_ENABLED)) setQuietHoursEnabled(context, obj.getBoolean(KEY_QUIET_ENABLED))
+            val editor = prefs(context).edit()
+            if (obj.has(KEY_ENABLED)) editor.putBoolean(KEY_ENABLED, obj.getBoolean(KEY_ENABLED))
+            if (obj.has(KEY_TARGET_PERCENT)) editor.putInt(KEY_TARGET_PERCENT, obj.getInt(KEY_TARGET_PERCENT).coerceIn(10, 100))
+            if (obj.has(KEY_SMS_PHONE)) editor.putString(KEY_SMS_PHONE, obj.getString(KEY_SMS_PHONE).trim())
+            if (obj.has(KEY_SMS_DELAY_MIN)) editor.putInt(KEY_SMS_DELAY_MIN, obj.getInt(KEY_SMS_DELAY_MIN).coerceAtLeast(1))
+            if (obj.has(KEY_VOICE_MESSAGE)) {
+                editor.putString(KEY_VOICE_MESSAGE, obj.getString(KEY_VOICE_MESSAGE).trim().ifBlank { DEFAULT_VOICE_MESSAGE })
+            }
+            if (obj.has(KEY_ALARM_VOLUME)) editor.putInt(KEY_ALARM_VOLUME, obj.getInt(KEY_ALARM_VOLUME).coerceIn(10, 100))
+            if (obj.has(KEY_REPEAT_INTERVAL_SEC)) editor.putInt(KEY_REPEAT_INTERVAL_SEC, obj.getInt(KEY_REPEAT_INTERVAL_SEC).coerceIn(2, 60))
+            if (obj.has(KEY_MOTION_THRESHOLD)) editor.putFloat(KEY_MOTION_THRESHOLD, obj.getDouble(KEY_MOTION_THRESHOLD).toFloat().coerceIn(0.5f, 10.0f))
+            if (obj.has(KEY_MAX_VOICE_REPEATS)) editor.putInt(KEY_MAX_VOICE_REPEATS, obj.getInt(KEY_MAX_VOICE_REPEATS).coerceIn(0, 20))
+            if (obj.has(KEY_ALARM_SOUND_URI)) editor.putString(KEY_ALARM_SOUND_URI, obj.getString(KEY_ALARM_SOUND_URI).trim())
+            if (obj.has(KEY_QUIET_ENABLED)) editor.putBoolean(KEY_QUIET_ENABLED, obj.getBoolean(KEY_QUIET_ENABLED))
             if (obj.has(KEY_QUIET_START_HOUR) && obj.has(KEY_QUIET_START_MIN)) {
-                setQuietStartTime(context, obj.getInt(KEY_QUIET_START_HOUR), obj.getInt(KEY_QUIET_START_MIN))
+                editor.putInt(KEY_QUIET_START_HOUR, obj.getInt(KEY_QUIET_START_HOUR).coerceIn(0, 23))
+                editor.putInt(KEY_QUIET_START_MIN, obj.getInt(KEY_QUIET_START_MIN).coerceIn(0, 59))
             }
             if (obj.has(KEY_QUIET_END_HOUR) && obj.has(KEY_QUIET_END_MIN)) {
-                setQuietEndTime(context, obj.getInt(KEY_QUIET_END_HOUR), obj.getInt(KEY_QUIET_END_MIN))
+                editor.putInt(KEY_QUIET_END_HOUR, obj.getInt(KEY_QUIET_END_HOUR).coerceIn(0, 23))
+                editor.putInt(KEY_QUIET_END_MIN, obj.getInt(KEY_QUIET_END_MIN).coerceIn(0, 59))
             }
-            if (obj.has(KEY_QUIET_VOLUME)) setQuietVolume(context, obj.getInt(KEY_QUIET_VOLUME))
+            if (obj.has(KEY_QUIET_VOLUME)) editor.putInt(KEY_QUIET_VOLUME, obj.getInt(KEY_QUIET_VOLUME).coerceIn(10, 100))
+            editor.apply()
             true
         } catch (_: Exception) {
             false

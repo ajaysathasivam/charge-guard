@@ -33,8 +33,7 @@
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Settings"
-                app:icon="@android:drawable/ic_menu_preferences" />
+                android:text="Settings" />
         </LinearLayout>
 
         <TextView
@@ -53,8 +52,9 @@
             android:layout_marginBottom="16dp"
             app:cardCornerRadius="24dp"
             app:cardElevation="0dp"
-            app:cardBackgroundColor="?attr/colorPrimaryContainer"
-            app:strokeWidth="0dp">
+            app:cardBackgroundColor="#1E2430"
+            app:strokeWidth="1dp"
+            app:strokeColor="#2E3748">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -69,7 +69,7 @@
                     android:text="--%"
                     android:textAppearance="?attr/textAppearanceDisplaySmall"
                     android:textStyle="bold"
-                    android:textColor="?attr/colorOnPrimaryContainer" />
+                    android:textColor="#F1F5F9" />
 
                 <TextView
                     android:id="@+id/tvStatus"
@@ -78,7 +78,7 @@
                     android:layout_marginTop="4dp"
                     android:text="Checking battery status..."
                     android:textAppearance="?attr/textAppearanceTitleMedium"
-                    android:textColor="?attr/colorOnPrimaryContainer" />
+                    android:textColor="#CBD5E1" />
 
                 <com.google.android.material.progressindicator.LinearProgressIndicator
                     android:id="@+id/progressBattery"
@@ -89,8 +89,8 @@
                     android:progress="0"
                     app:trackCornerRadius="8dp"
                     app:trackThickness="10dp"
-                    app:indicatorColor="?attr/colorPrimary"
-                    app:trackColor="#33000000" />
+                    app:indicatorColor="#4F8EF7"
+                    app:trackColor="#33FFFFFF" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

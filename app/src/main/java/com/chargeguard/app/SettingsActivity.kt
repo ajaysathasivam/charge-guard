@@ -31,8 +31,15 @@ class SettingsActivity : AppCompatActivity() {
     ) { uri ->
         if (uri == null) return@registerForActivityResult
         try {
-            val json = contentResolver.openInputStream(uri)?.use {
-                it.bufferedReader().readText()
+            val json = contentResolver.openInputStream(uri)?.use { stream ->
+                val maxBytes = 64 * 1024
+                val buffer = ByteArray(maxBytes + 1)
+                val read = stream.read(buffer)
+                if (read > maxBytes) {
+                    Toast.makeText(this, "Settings file is too large", Toast.LENGTH_SHORT).show()
+                    return@registerForActivityResult
+                }
+                if (read <= 0) "" else String(buffer, 0, read, Charsets.UTF_8)
             } ?: ""
             if (Prefs.importFromJson(this, json)) {
                 Toast.makeText(this, "Settings imported", Toast.LENGTH_SHORT).show()

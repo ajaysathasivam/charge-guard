@@ -1,6 +1,8 @@
 package com.chargeguard.app
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
@@ -27,6 +29,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etSmsPhone: TextInputEditText
     private lateinit var etSmsDelay: TextInputEditText
     private var btnTestAlert: MaterialButton? = null
+
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_BATTERY_CHANGED) return
+            updateBatteryUi(intent)
+            ensureServiceState(intent)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,12 +69,17 @@ class MainActivity : AppCompatActivity() {
             Prefs.setTargetPercent(this, target)
             Prefs.setSmsPhone(this, etSmsPhone.text.toString())
             Prefs.setSmsDelayMinutes(this, delay)
+            loadSettings()
             refreshBatteryStatus()
+            ensureServiceState()
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
         }
 
         findViewById<MaterialButton>(R.id.btnBypassOnce).setOnClickListener {
             Prefs.setBypassOnce(this, true)
+            stopService(Intent(this, ChargeGuardService::class.java))
+            ChargeGuardService.isTestRunning = false
+            syncTestButton()
             Toast.makeText(this, "Bypassed for this charging session", Toast.LENGTH_SHORT).show()
         }
 
@@ -95,9 +110,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        val intent = registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        updateBatteryUi(intent)
+        ensureServiceState(intent)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        try {
+            unregisterReceiver(batteryReceiver)
+        } catch (_: IllegalArgumentException) {
+            // Already unregistered
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        loadSettings()
         refreshBatteryStatus()
+        ensureServiceState()
         syncTestButton()
     }
 
@@ -114,6 +147,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshBatteryStatus() {
         val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        updateBatteryUi(intent)
+    }
+
+    private fun updateBatteryUi(intent: Intent?) {
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
         val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
@@ -129,6 +166,17 @@ class MainActivity : AppCompatActivity() {
             pct < 0 -> "Battery status unknown"
             charging -> "Charging — alert at $target%"
             else -> "Not charging — alert at $target%"
+        }
+    }
+
+    private fun ensureServiceState(batteryIntent: Intent? = null) {
+        if (!Prefs.isEnabled(this) || Prefs.isBypassOnce(this)) return
+        val intent = batteryIntent ?: registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        if (charging) {
+            ContextCompat.startForegroundService(this, Intent(this, ChargeGuardService::class.java))
         }
     }
 
