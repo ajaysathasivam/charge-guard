@@ -7,28 +7,34 @@ import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
-import android.widget.Button
-import android.widget.EditText
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.textfield.TextInputEditText
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var tvBatteryPercent: TextView
     private lateinit var tvStatus: TextView
-    private lateinit var switchEnabled: Switch
-    private lateinit var etTargetPercent: EditText
-    private lateinit var etSmsPhone: EditText
-    private lateinit var etSmsDelay: EditText
+    private lateinit var progressBattery: LinearProgressIndicator
+    private lateinit var switchEnabled: MaterialSwitch
+    private lateinit var etTargetPercent: TextInputEditText
+    private lateinit var etSmsPhone: TextInputEditText
+    private lateinit var etSmsDelay: TextInputEditText
+    private var btnTestAlert: MaterialButton? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        tvBatteryPercent = findViewById(R.id.tvBatteryPercent)
         tvStatus = findViewById(R.id.tvStatus)
+        progressBattery = findViewById(R.id.progressBattery)
         switchEnabled = findViewById(R.id.switchEnabled)
         etTargetPercent = findViewById(R.id.etTargetPercent)
         etSmsPhone = findViewById(R.id.etSmsPhone)
@@ -47,7 +53,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<Button>(R.id.btnSave).setOnClickListener {
+        findViewById<MaterialButton>(R.id.btnSave).setOnClickListener {
             val target = etTargetPercent.text.toString().toIntOrNull() ?: 80
             val delay = etSmsDelay.text.toString().toIntOrNull() ?: 1
             Prefs.setTargetPercent(this, target)
@@ -57,15 +63,46 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<Button>(R.id.btnBypassOnce).setOnClickListener {
+        findViewById<MaterialButton>(R.id.btnBypassOnce).setOnClickListener {
             Prefs.setBypassOnce(this, true)
             Toast.makeText(this, "Bypassed for this charging session", Toast.LENGTH_SHORT).show()
+        }
+
+        findViewById<MaterialButton>(R.id.btnSettings).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+
+        btnTestAlert = findViewById(R.id.btnTestAlert)
+        if (BuildConfig.DEBUG) {
+            btnTestAlert?.visibility = android.view.View.VISIBLE
+            syncTestButton()
+            btnTestAlert?.setOnClickListener {
+                if (!ChargeGuardService.isTestRunning) {
+                    val testIntent = Intent(this, ChargeGuardService::class.java).apply {
+                        action = ChargeGuardService.ACTION_TEST_ALERT
+                    }
+                    ContextCompat.startForegroundService(this, testIntent)
+                    ChargeGuardService.isTestRunning = true
+                    syncTestButton()
+                    Toast.makeText(this, "Test alert started — tap again to stop", Toast.LENGTH_SHORT).show()
+                } else {
+                    stopService(Intent(this, ChargeGuardService::class.java))
+                    ChargeGuardService.isTestRunning = false
+                    syncTestButton()
+                    Toast.makeText(this, "Test alert stopped", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
         refreshBatteryStatus()
+        syncTestButton()
+    }
+
+    private fun syncTestButton() {
+        btnTestAlert?.text = if (ChargeGuardService.isTestRunning) "Stop Test Alert" else "Test Alert (Dev)"
     }
 
     private fun loadSettings() {
@@ -85,10 +122,13 @@ class MainActivity : AppCompatActivity() {
         val pct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
         val target = Prefs.getTargetPercent(this)
 
+        tvBatteryPercent.text = if (pct >= 0) "$pct%" else "--%"
+        progressBattery.setProgressCompat(if (pct >= 0) pct else 0, true)
+
         tvStatus.text = when {
-            pct < 0 -> "Battery: unknown"
-            charging -> "Charging: $pct% (alert at $target%)"
-            else -> "Not charging: $pct% (alert at $target%)"
+            pct < 0 -> "Battery status unknown"
+            charging -> "Charging — alert at $target%"
+            else -> "Not charging — alert at $target%"
         }
     }
 
@@ -101,16 +141,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestRuntimePermissions() {
         val needed = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            needed.add(Manifest.permission.SEND_SMS)
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.SEND_SMS)
         }
         if (needed.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, needed.toTypedArray(), 100)

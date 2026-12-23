@@ -3,6 +3,7 @@ package com.chargeguard.app
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,6 +16,7 @@ import android.hardware.SensorManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Handler
 import android.os.IBinder
@@ -31,7 +33,10 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
     companion object {
         private const val CHANNEL_ID = "charge_guard_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val MOTION_THRESHOLD = 1.8f
+        const val ACTION_TEST_ALERT = "com.chargeguard.app.ACTION_TEST_ALERT"
+        const val ACTION_STOP_ALERT = "com.chargeguard.app.ACTION_STOP_ALERT"
+        @Volatile
+        var isTestRunning: Boolean = false
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -42,8 +47,10 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
     private var accelerometer: Sensor? = null
 
     private var alarmTriggered = false
+    private var testMode = false
     private var smsSent = false
     private var lastSpokenMs = 0L
+    private var spokenCount = 0
     private var smsRunnable: Runnable? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -60,7 +67,7 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
             val percent = (level * 100) / scale
             val target = Prefs.getTargetPercent(this@ChargeGuardService)
 
-            if (!isCharging) {
+            if (!isCharging && !testMode) {
                 stopSelf()
                 return
             }
@@ -91,11 +98,25 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP_ALERT -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_TEST_ALERT -> {
+                testMode = true
+                isTestRunning = true
+                if (!alarmTriggered) {
+                    triggerAlert(Prefs.getTargetPercent(this))
+                }
+            }
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        isTestRunning = false
         unregisterReceiverSafe()
         stopAlert()
         tts?.shutdown()
@@ -106,8 +127,21 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = Locale.US
+            val result = tts?.setLanguage(Locale.US)
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                tts?.language = Locale.getDefault()
+            }
+            tts?.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
             ttsReady = true
+            if (testMode && alarmTriggered && lastSpokenMs == 0L) {
+                lastSpokenMs = System.currentTimeMillis()
+                speakGuidance()
+            }
         }
     }
 
@@ -120,7 +154,11 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
         val delta = abs(magnitude - SensorManager.GRAVITY_EARTH)
 
         val now = System.currentTimeMillis()
-        if (delta > MOTION_THRESHOLD && now - lastSpokenMs > 6000L) {
+        val intervalMs = Prefs.getRepeatIntervalSeconds(this) * 1000L
+        val threshold = Prefs.getMotionThreshold(this)
+        val maxRepeats = Prefs.getMaxVoiceRepeats(this)
+        val underLimit = maxRepeats == 0 || spokenCount < maxRepeats
+        if (delta > threshold && underLimit && now - lastSpokenMs > intervalMs) {
             lastSpokenMs = now
             speakGuidance()
         }
@@ -132,6 +170,10 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
         alarmTriggered = true
         updateNotification("Reached $percent%! Please unplug the charger.")
         startAlarmSound()
+        if (testMode && ttsReady) {
+            lastSpokenMs = System.currentTimeMillis()
+            speakGuidance()
+        }
         accelerometer?.let {
             sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
         }
@@ -140,9 +182,20 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
 
     private fun startAlarmSound() {
         if (mediaPlayer != null) return
-        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val savedUri = Prefs.getAlarmSoundUri(this)
+        val alarmUri = if (savedUri.isNotBlank()) {
+            Uri.parse(savedUri)
+        } else {
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        }
 
+        val volumePercent = if (Prefs.isInQuietHours(this)) {
+            Prefs.getQuietVolume(this)
+        } else {
+            Prefs.getAlarmVolume(this)
+        }
+        val volume = volumePercent / 100f
         mediaPlayer = MediaPlayer().apply {
             setAudioAttributes(
                 AudioAttributes.Builder()
@@ -150,8 +203,15 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
-            setDataSource(this@ChargeGuardService, alarmUri)
+            try {
+                setDataSource(this@ChargeGuardService, alarmUri)
+            } catch (_: Exception) {
+                val fallback = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                setDataSource(this@ChargeGuardService, fallback)
+            }
             isLooping = true
+            setVolume(volume, volume)
             prepare()
             start()
         }
@@ -159,12 +219,14 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
 
     private fun speakGuidance() {
         if (!ttsReady) return
+        val message = Prefs.getVoiceMessage(this)
         tts?.speak(
-            "This is not a normal ringtone. Please unplug the charger.",
+            message,
             TextToSpeech.QUEUE_FLUSH,
             null,
             "charge_guard_guidance"
         )
+        spokenCount++
     }
 
     private fun scheduleBackupSms(percent: Int) {
@@ -230,12 +292,26 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
     }
 
     private fun buildNotification(text: String): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Charge Guard")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_lock_idle_charging)
             .setOngoing(true)
-            .build()
+
+        if (alarmTriggered) {
+            val stopIntent = Intent(this, ChargeGuardService::class.java).apply {
+                action = ACTION_STOP_ALERT
+            }
+            val stopPendingIntent = PendingIntent.getService(
+                this,
+                0,
+                stopIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.ic_media_pause, "Stop", stopPendingIntent)
+        }
+
+        return builder.build()
     }
 
     private fun updateNotification(text: String) {

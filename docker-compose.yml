@@ -6,7 +6,9 @@ services:
     volumes:
       - .:/workspace
       - gradle-cache:/root/.gradle
+      - android-config:/root/.android
     command: ["gradle", "assembleDebug"]
 
 volumes:
   gradle-cache:
+  android-config:
