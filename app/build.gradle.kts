@@ -38,6 +38,16 @@ android {
     buildFeatures {
         buildConfig = true
     }
+
+    applicationVariants.all {
+        val variant = this
+        outputs.all {
+            val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            if (variant.buildType.name == "release") {
+                output.outputFileName = "ChargeGuard-v${variant.versionName}.apk"
+            }
+        }
+    }
 }
 
 dependencies {
