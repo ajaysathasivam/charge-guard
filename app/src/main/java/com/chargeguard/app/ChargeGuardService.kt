@@ -51,6 +51,10 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
     private var smsSent = false
     private var lastSpokenMs = 0L
     private var spokenCount = 0
+    private var lastNotifiedText: String? = null
+    private var cachedIntervalMs = 0L
+    private var cachedMotionThreshold = 0f
+    private var cachedMaxRepeats = 0
     private var smsRunnable: Runnable? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -96,7 +100,6 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        tts = TextToSpeech(this, this)
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
     }
@@ -126,8 +129,6 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
         isTestRunning = false
         unregisterReceiverSafe()
         stopAlert()
-        tts?.shutdown()
-        tts = null
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -161,13 +162,17 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
         val delta = abs(magnitude - SensorManager.GRAVITY_EARTH)
 
         val now = System.currentTimeMillis()
-        val intervalMs = Prefs.getRepeatIntervalSeconds(this) * 1000L
-        val threshold = Prefs.getMotionThreshold(this)
-        val maxRepeats = Prefs.getMaxVoiceRepeats(this)
-        val underLimit = maxRepeats == 0 || spokenCount < maxRepeats
-        if (delta > threshold && underLimit && now - lastSpokenMs > intervalMs) {
+        val underLimit = cachedMaxRepeats == 0 || spokenCount < cachedMaxRepeats
+        if (!underLimit) {
+            sensorManager?.unregisterListener(this)
+            return
+        }
+        if (delta > cachedMotionThreshold && now - lastSpokenMs > cachedIntervalMs) {
             lastSpokenMs = now
             speakGuidance()
+            if (cachedMaxRepeats > 0 && spokenCount >= cachedMaxRepeats) {
+                sensorManager?.unregisterListener(this)
+            }
         }
     }
 
@@ -175,9 +180,14 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
 
     private fun triggerAlert(percent: Int) {
         alarmTriggered = true
+        cachedIntervalMs = Prefs.getRepeatIntervalSeconds(this) * 1000L
+        cachedMotionThreshold = Prefs.getMotionThreshold(this)
+        cachedMaxRepeats = Prefs.getMaxVoiceRepeats(this)
         updateNotification("Reached $percent%! Please unplug the charger.")
         startAlarmSound()
-        if (testMode && ttsReady) {
+        if (tts == null) {
+            tts = TextToSpeech(this, this)
+        } else if (testMode && ttsReady) {
             lastSpokenMs = System.currentTimeMillis()
             speakGuidance()
         }
@@ -224,9 +234,20 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
             }
             player.isLooping = true
             player.setVolume(volume, volume)
-            player.prepare()
-            player.start()
+            player.setOnPreparedListener { mp ->
+                if (mediaPlayer === mp) {
+                    mp.start()
+                }
+            }
+            player.setOnErrorListener { mp, _, _ ->
+                if (mediaPlayer === mp) {
+                    mediaPlayer = null
+                }
+                mp.release()
+                true
+            }
             mediaPlayer = player
+            player.prepareAsync()
         } catch (_: Exception) {
             player.release()
             mediaPlayer = null
@@ -295,6 +316,9 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
         }
         mediaPlayer = null
         tts?.stop()
+        tts?.shutdown()
+        tts = null
+        ttsReady = false
     }
 
     private fun unregisterReceiverSafe() {
@@ -339,6 +363,8 @@ class ChargeGuardService : Service(), SensorEventListener, TextToSpeech.OnInitLi
     }
 
     private fun updateNotification(text: String) {
+        if (text == lastNotifiedText) return
+        lastNotifiedText = text
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, buildNotification(text))
     }
